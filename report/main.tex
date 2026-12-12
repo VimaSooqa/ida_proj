@@ -1,0 +1,182 @@
+\documentclass[12pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{float}
+\usepackage{placeins}
+\usepackage{caption}
+\usepackage{microtype}
+\usepackage{amsmath}
+\usepackage[hidelinks,hypertexnames=false]{hyperref}
+
+\graphicspath{{../results/figures/}}
+\setlength{\parindent}{1.25cm}
+\setlength{\parskip}{0pt}
+\renewcommand{\arraystretch}{1.12}
+\captionsetup{font=small,labelfont=bf}
+
+\DeclareMathSizes{12}{12}{10}{8}
+\begin{document}
+
+\begin{titlepage}
+\centering
+{\Large Skolkovo Institute of Science and Technology\\[0.2cm]
+(Skoltech)}
+
+\vspace*{7.2cm}
+{\LARGE IDA Course Project\\[0.7cm]}
+{\Large Classification of Rat Liver Tissue\\[0.2cm]
+from Single-Cell FLIM Measurements}
+
+\vfill
+\begin{flushright}
+\begin{minipage}{0.42\textwidth}
+Project team\\[0.3cm]
+Artem Zykov\\
+Ivan Krasnov\\
+Hritendu Russo Baruri
+\end{minipage}
+\end{flushright}
+\vspace{1.2cm}
+Moscow, 2026
+\end{titlepage}
+
+\tableofcontents
+\bigskip
+\section*{Summary}
+We studied whether fluorescence lifetime measurements from one cell can distinguish normal rat liver, steatosis and fibrosis. Among four classifiers, $k$-nearest neighbours achieved the highest balanced accuracy (58.76\%). Its largest improvement over the linear methods concerned fibrosis, yet it still assigned 1,566 of 3,307 fibrosis cells to steatosis.
+
+The evaluation kept cells from the same field together. In a control experiment with randomly reassigned image labels, a tree ensemble scored 63.7\% when cells were split randomly and 32.8\% when entire images were held out.
+
+\clearpage
+\section{Data and problem definition}
+\subsection{Observations and target}
+The automatic export from Shchechkin et al.~\cite{data,article} contains 9,834 cells and 16 columns. Each field of view provides 23 to 152 cells. All cells in one field share a tissue label, recorded as \texttt{data\_type}. We predict this label using measurements from one cell.
+
+\begin{table}[H]\centering
+\caption{Composition of the automatic FLIM export.}
+\begin{tabular}{lrrr}\toprule
+Tissue group & Images & Cells & Share of cells\\\midrule
+Normal & 31 & 2,952 & 30.0\%\\
+Steatosis & 36 & 3,575 & 36.4\%\\
+Fibrosis & 37 & 3,307 & 33.6\%\\\midrule
+Total & 104 & 9,834 & 100.0\%\\\bottomrule
+\end{tabular}
+\end{table}
+\subsection{Predictors and data quality}
+The six inputs are amplitude contributions $a_1,a_2,a_3$ in percent and lifetimes $t_2,t_3,t_m$ in picoseconds. The first lifetime is fixed at 400 ps. We excluded identifiers, acquisition metadata, segmentation method, fit quality and bright area. The area fraction takes 102 values across 104 fields and is constant within every field. The filename token following \texttt{750nm} separates all controls from pathological fields in this collection.
+
+The six measurements are finite and each image--cell key is unique. Two images contain 130 negative $a_1$ values. All 155 cells whose amplitude sum departs from 100 by more than 25 percentage points come from the eight-week fibrosis group. Removing them selectively could alter the representation of that stage. We kept the published rows and labels.
+
+\subsection{Correlations depend on the unit of analysis}
+Across pooled cells the Spearman correlation between $t_3$ and the fit statistic \texttt{chi} is $+0.351$. Across field medians it is $+0.417$. Within fields, the mean of the 104 individual rank correlations is $-0.174$.
+
+\clearpage
+\section{Evaluation protocol}
+\subsection{Primary measure}
+Lecture 5--6 discusses balanced accuracy and F1 for binary classification \cite{quality}. We extend balanced accuracy to three classes by averaging their recalls. For each class, recall is the number of correct predictions divided by the number of reference cells in that class.
+\[
+  \mathrm{BA}=(R_1+R_2+R_3)/3.
+\]
+Each tissue group contributes equally. Always predicting steatosis yields 36.35\% accuracy and 33.33\% BA. We use BA for tuning and ranking. Ordinary accuracy and class-specific F1 provide secondary checks.
+
+\subsection{Image memorization control}
+We randomly permuted labels across images while preserving the number of images in each class. Each cell inherited its field's permuted label. We trained an ExtraTrees ensemble with 50 trees on the same six measurements. Table 2 reports mean balanced accuracy across five folds.
+
+\begin{table}[H]\centering
+\caption{Negative control with randomly assigned image labels.}
+\begin{tabular}{lrr}\toprule
+Random seed & Random cells & Held-out images\\\midrule
+42 & 0.614 & 0.282\\
+43 & 0.653 & 0.362\\
+44 & 0.644 & 0.341\\\midrule
+Mean & 0.637 & 0.328\\\bottomrule
+\end{tabular}
+\end{table}
+The model can recognize features specific to a field already represented in training. Holding out whole fields brings the control close to one third.
+
+\subsection{Nested grouped validation}
+We kept matching numeric filename prefixes together across classes. There were 25 numbers and one additional group for an unnumbered image. Some numbers recur across cohorts. Their relation to individual rats remains unverified.
+
+Five outer folds provide one prediction per cell. Within each training partition, three grouped folds select settings by pooled BA. We fit transformations on the training rows of each split. The first seed giving all classes in each fold is accepted before model evaluation.
+
+\clearpage
+\section{Classification methods}
+\subsection{Linear discriminant analysis}
+We assigned equal class priors and standardized the features. The search compared the ordinary SVD solution, automatic covariance shrinkage and fixed shrinkage of 0.05, 0.20 or 0.50. Three folds selected SVD. LDA achieved the highest recall for normal tissue (77.64\%). Its shared covariance model assigned 1,867 fibrosis cells to steatosis.
+
+\subsection{Nearest neighbours}
+For Euclidean distance we compared standard scaling and median/IQR scaling. We tested $k\in\{1,3,5,11,21,41,81\}$ with uniform and inverse-distance voting. Three folds chose 41 neighbours and two chose 81. Four selected inverse-distance weights. A separate check against the standard scikit-learn implementation reproduced every outer prediction.
+
+\subsection{Multinomial logistic regression}
+The standardized model used an $L_2$ penalty with inverse strengths $C\in\{0.01,0.1,1,10\}$ and either equal observation weights or inverse-frequency class weights. Four folds chose equal observation weights. Logistic regression recovered 68.31\% of steatosis cells, the highest rate for this class, while it classified 1,955 fibrosis cells as steatosis.
+
+\subsection{Random forest}
+We used 50 trees and balanced class weights per bootstrap sample. The four settings paired depth limits of 4, 9, unrestricted and unrestricted with minimum leaf sizes of 8, 4, 2 and 4. The last setting offered all features at a split. The others used the square-root rule. Four folds selected depth 9. Lecture 5--6, slide 53, recommends a single test set for this method. The first outer test set gave 51.07\% BA. We also ran the shared five-fold protocol to compare the methods on identical cells.
+
+\begin{table}[H]\centering\small
+\caption{Balanced accuracy by held-out fold.}
+\begin{tabular}{lrrrrr}\toprule
+Method & Fold 1 & Fold 2 & Fold 3 & Fold 4 & Fold 5\\\midrule
+LDA & .547 & .657 & .497 & .671 & .566\\
+$k$NN & .519 & .665 & .571 & .630 & .587\\
+Logistic regression & .556 & .643 & .497 & .644 & .580\\
+Random forest & .511 & .655 & .543 & .625 & .584\\\bottomrule
+\end{tabular}
+\end{table}
+
+\clearpage
+\section{Results and model selection}
+\subsection{Pooled predictions}
+We pool the five sets of held-out predictions before calculating class recalls. Each cell contributes once.
+\begin{table}[H]\centering\small
+\caption{Performance on 9,834 held-out cells. The last three columns are recalls.}
+\begin{tabular}{lrrrrr}\toprule
+Method & BA & Accuracy & Normal & Steatosis & Fibrosis\\\midrule
+LDA & .5789 & .5744 & .7764 & .6772 & .2830\\
+$k$NN & \textbf{.5876} & .5834 & .7459 & .6434 & .3735\\
+Logistic regression & .5766 & .5727 & .7636 & .6831 & .2830\\
+Random forest & .5761 & .5727 & .7222 & .6434 & .3629\\\bottomrule
+\end{tabular}
+\end{table}
+\begin{figure}[H]\centering
+\includegraphics[width=\linewidth]{performance.png}
+\caption{Outer-fold balanced accuracy and the $k$NN confusion matrix. Each row represents one reference tissue group.}
+\end{figure}
+\subsection{Errors and stability}
+Compared with LDA, $k$NN identified 299 additional fibrosis cells correctly but lost 90 correct normal calls and 121 correct steatosis calls. The net increase was 88 correct predictions. For $k$NN the F1 scores were 0.736 for normal tissue, 0.586 for steatosis and 0.423 for fibrosis.
+
+Giving each image total weight one before computing recalls raised $k$NN BA from 0.5876 to 0.5940. It remained first. Choosing both the model family and its settings inside each outer training set produced BA of 0.5759.
+
+\clearpage
+\section{Uncertainty and final classifier}
+\subsection{Paired comparison}
+We sampled the 26 filename groups with replacement 10,000 times and calculated all four scores on the same resampled groups. Percentiles use samples containing all three classes. This keeps together cells from a shared image and preserves paired predictions across classifiers.
+
+\begin{table}[H]\centering\small
+\caption{Conditional 95\% percentile intervals. Differences are in BA units.}
+\begin{tabular}{lrr}\toprule
+Method & BA interval & $k$NN minus method\\\midrule
+LDA & [0.5044, 0.6454] & [$-0.0448$, 0.0564]\\
+$k$NN & [0.5148, 0.6506] & ---\\
+Logistic regression & [0.5008, 0.6418] & [$-0.0382$, 0.0532]\\
+Random forest & [0.4996, 0.6415] & [0.0004, 0.0230]\\\bottomrule
+\end{tabular}
+\end{table}
+The differences against both linear methods span zero. The lower endpoint against random forest is close to zero. The intervals condition on fixed predictions, omit model refitting and have no multiplicity correction.
+
+\subsection{Implementation and limits}
+We selected $k$NN for its highest pooled BA and fibrosis recall. Repeating the tuning search on all development folds selected standard scaling, 41 neighbours and inverse-distance voting. The notebook fits this configuration on the full export and provides \texttt{predict\_cells} for new measurements in percent and picoseconds.
+
+The main unresolved error is confusion between the two pathologies. Reliable evaluation on new animals requires verified animal identifiers and a separate acquisition series.
+
+\begin{thebibliography}{9}\small
+\bibitem{data} I. Shchechkin et al. \textnormal{FLIM data obtained manually and automatically}. Zenodo, 2026. \href{https://zenodo.org/records/19678567}{Record 19678567}, CC BY 4.0.
+\bibitem{article} I. Shchechkin et al. Neural Network-Based System for Rapid Diagnostic Decision Support Using FLIM Data. \textnormal{Int. J. Mol. Sci.} 27, 8162 (2026). \href{https://doi.org/10.3390/ijms27188162}{doi:10.3390/ijms27188162}.
+\bibitem{quality} E. Mirkes. \textnormal{Data Mining}. Skoltech, 2026. Lecture 5--6, slides 9, 11, 47--53. Classification materials, Lecture 7--1, slides 8--12, and Lecture 7--2, slides 71--73. HW2 classification exercises.
+\end{thebibliography}
+\end{document}
