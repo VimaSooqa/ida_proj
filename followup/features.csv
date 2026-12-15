@@ -1,0 +1,16 @@
+split,plan,balanced_accuracy,recall_norma,recall_steat,recall_fibr,outer_fold_choices
+original-42,full,0.58758062,0.74593496,0.64335664,0.37345026,standard/k=41/distance | standard/k=41/distance | robust/k=81/distance | robust/k=41/distance | robust/k=81/uniform
+original-42,times,0.58804227,0.74695122,0.59776224,0.41941337,robust/k=21/distance | standard/k=21/uniform | robust/k=41/uniform | standard/k=5/distance | robust/k=81/distance
+original-42,selected,0.58614742,0.75067751,0.62433566,0.38342909,full | times | times | full | times
+class-balanced-137,full,0.59082325,0.74966125,0.62153846,0.40127003,robust/k=3/uniform | standard/k=81/distance | robust/k=5/uniform | standard/k=81/distance | standard/k=81/distance
+class-balanced-137,times,0.59929667,0.74661247,0.59860140,0.45267614,robust/k=11/distance | robust/k=3/uniform | standard/k=21/uniform | robust/k=81/distance | robust/k=11/distance
+class-balanced-137,selected,0.59929667,0.74661247,0.59860140,0.45267614,times | times | times | times | times
+class-balanced-2026,full,0.62057530,0.76964770,0.62125874,0.47081947,robust/k=81/distance | robust/k=81/distance | standard/k=41/uniform | standard/k=1/uniform | standard/k=21/uniform
+class-balanced-2026,times,0.61545712,0.75880759,0.58741259,0.50015119,standard/k=3/uniform | robust/k=41/distance | robust/k=81/distance | standard/k=1/uniform | standard/k=21/uniform
+class-balanced-2026,selected,0.61545712,0.75880759,0.58741259,0.50015119,times | times | times | times | times
+groupkfold-138,full,0.58303314,0.75033875,0.61230769,0.38645298,robust/k=3/uniform | robust/k=81/uniform | standard/k=81/uniform | robust/k=41/distance | robust/k=11/uniform
+groupkfold-138,times,0.58768288,0.75000000,0.61510490,0.39794376,robust/k=41/uniform | robust/k=81/distance | robust/k=81/uniform | robust/k=5/distance | standard/k=21/distance
+groupkfold-138,selected,0.57596300,0.74966125,0.59328671,0.38494103,times | full | times | times | full
+groupkfold-2027,full,0.58926168,0.77879404,0.54629371,0.44269731,robust/k=41/distance | robust/k=3/uniform | standard/k=21/uniform | standard/k=81/uniform | standard/k=3/uniform
+groupkfold-2027,times,0.59930543,0.73848238,0.58377622,0.47565770,robust/k=21/uniform | robust/k=81/uniform | standard/k=11/uniform | robust/k=41/uniform | robust/k=1/uniform
+groupkfold-2027,selected,0.59877280,0.73915989,0.58573427,0.47142425,full | times | times | times | times
