@@ -1,33 +1,47 @@
-# Rat liver tissue classification using single-cell FLIM
+# Rat liver tissue classification from single-cell FLIM
 
-Start with the [complete report](report/main.pdf). The three notebooks use the same [Zenodo export](https://doi.org/10.5281/zenodo.19678567) by Shchechkin et al. (2026), CC BY 4.0. The local archive includes the data, held-out predictions, executable code and LaTeX source. Keep the directory structure intact. After a Git clone, run the first notebook to download the dataset into data/raw before refitting. The original study is available [here](https://doi.org/10.3390/ijms27188162).
+[Read the report](report/main.pdf) · [Open the executed notebook](notebooks/FLIM_study.ipynb) · [Inspect the paired comparisons](results/replication/combined.csv)
 
-## Notebooks
+The study predicts the tissue label of a cell's source image from six fluorescence measurements. It covers 9,834 cells, 104 fields and 26 filename groups. The three classes are normal tissue, steatosis and fibrosis.
 
-Use Python 3.13, a Jupyter environment and the pinned dependencies. Start each notebook with its own directory as the working directory. Run the cells in order in a fresh kernel.
+On 24 new grouped partitions, fixed RBF logistic regression averaged 61.04% balanced accuracy and 41-neighbour kNN averaged 59.23%. The paired 95% interval for their difference was −1.19 to +4.48 percentage points. The largest changes occurred when the source of the normal training fields changed. Filename groups have no verified one-to-one mapping to animals.
 
-1. [Original classification](notebooks/IDA_FLIM.ipynb) covers preprocessing, negative controls, nested selection and prediction on new cells.
-2. [Model stability](followup/IDA_followup.ipynb) uses saved predictions to recalculate the paired comparisons and the corrected fold test. The notebook uses Monte Carlo sign swaps and exact sign counting via followup/exact.py.
-3. [Neighbourhood size](knn/K_selection.ipynb) compares seven selection rules and five fixed neighbourhood sizes. Set refit to True to recompute the 55 outer fits per rule and the fixed-size comparisons. The default uses the packaged prediction tables.
+## Run the notebook
 
-## Full replay
+The [study notebook](notebooks/FLIM_study.ipynb) follows all 16 figures in the PDF. It reads the included held-out predictions, checks group separation, recalculates metrics and verifies the 19-comparison Holm correction. The default run works offline once dependencies are installed. Extract the entire project or clone it before running the notebook.
 
-From the extracted archive root, install the packages and run the first notebook. Then run the following scripts in order. The first script rebuilds the baseline predictions using the model functions in followup/stability.py. The other scripts contain the additional training and analysis code.
+Use Python 3.13 and run these commands from the repository root.
 
     python -m pip install -r requirements.txt
-    python followup/original.py
-    python followup/features.py
-    python followup/cohorts.py
-    python followup/fibrosis.py
-    python followup/stability.py
-    python followup/replication.py
-    python followup/sensitivity.py
-    python followup/paired.py
-    python followup/exact.py
-    python knn/experiment.py
-    python knn/fixed.py
-    python knn/analysis.py
-    python report/figures.py
-    python report/appendix.py
+    python -m pip install jupyterlab
+    python -m jupyter lab notebooks/FLIM_study.ipynb
 
-Run tectonic main.tex from report/ to rebuild the PDF. The first build may require access to the TeX bundle. The main narrative and summary tables are edited in main.tex. The two statistical appendices are generated from paired_exact.csv. Input row numbers in prediction files start at zero. Labels refer to the source tissue group.
+## Reproduce the study
+
+| Command | What it does |
+|---|---|
+| `python analysis/run.py` | Recalculate the replication statistics, omission analysis, result plots and LaTeX table from the included predictions. |
+| `python analysis/run.py --data` | Also verify the source export and regenerate input plots and audit tables. |
+| `python analysis/run.py --refit` | Refit the new experiments, then perform the data and statistical checks. This overwrites generated results. |
+| `tectonic report/main.tex` | Compile the PDF from the included LaTeX source, table and figures. The first build may download TeX packages. |
+
+Both data modes download the CSV from Zenodo only if absent, verify its MD5 and use `data/raw/liver_FLIM_data.csv`. The raw export is ignored by Git. The notebook's optional refit switch runs the third command. Leave Python assertions enabled for the integrity checks.
+
+## Project map
+
+| Path | Contents |
+|---|---|
+| [analysis](analysis/) | Classifiers, grouped validation, transfer experiments, statistical tests and plotting scripts. |
+| [report](report/) | Article, editable source and all 16 figures. |
+| [results/replication](results/replication/) | Predictions, split assignments, model choices, metrics and statistical comparisons for the main study. |
+| [results/reference](results/reference/) | Frozen results of earlier experiments used for cross-checks and Appendices B–D. |
+
+The full refit covers the new experiments. Earlier comparison figures and tables are archived inputs. Numerical results in the written narrative describe the distributed run. Row numbers begin at zero. In [combined.csv](results/replication/combined.csv), use `holm19` for the article's expanded test family. The `holm` column records the original within-family adjustment. Differences and bounds are proportions.
+
+## Earlier investigations
+
+The [original classifier](notebooks/IDA_FLIM.ipynb), [model stability study](followup/IDA_followup.ipynb) and [neighbourhood search](knn/K_selection.ipynb) remain available for the earlier protocol. Their settings and partition sets differ from the main replication. The report distinguishes these experiments.
+
+## Data
+
+Derived from the [Shchechkin et al. (2026) Zenodo export](https://doi.org/10.5281/zenodo.19678567) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The repository includes new predictions, grouped summaries and graphics. The published tissue labels are unchanged. [Original study](https://doi.org/10.3390/ijms27188162).
