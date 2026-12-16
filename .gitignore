@@ -1,8 +1,33 @@
+# Python
 .venv/
+venv/
 __pycache__/
+*.pyc
+
+# Jupyter
 .ipynb_checkpoints/
+
+# IDE
+.vscode/
+.idea/
+
+# Raw data
 data/raw/*.csv
+
+# Computational cache
+results/rbf_search/
+results/cache/
+*.tmp
+
+# LaTeX
 report/*.aux
 report/*.log
 report/*.out
 report/*.toc
+report/*.fls
+report/*.fdb_latexmk
+report/*.synctex.gz
+
+# Operating system
+.DS_Store
+Thumbs.db
