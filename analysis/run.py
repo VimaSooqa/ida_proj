@@ -34,10 +34,10 @@ if __name__ == "__main__":
     if args.refit or args.data:
         prepare_data()
     if args.refit:
-        steps.extend(["fit", "transfer", "swap", "source_check"])
+        steps.extend(["fit", "forest", "transfer", "swap", "source_check"])
     if args.refit or args.data:
         steps.append("audit")
-    steps.extend(["analyse", "source_analysis", "figures", "table"])
+    steps.extend(["analyse", "source_analysis", "figures", "table", "three_models"])
     if args.refit or args.data:
         steps.append("plates")
     for step in steps:

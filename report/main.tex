@@ -57,7 +57,7 @@ The change in design reverses the descriptive ranking. For the new experiments w
 \nextpage
 
 \section{Classification methods}
-We standardize each coordinate using the mean and standard deviation of the training fold. Let $z$ denote a standardized cell and $\mathcal N_k(z)$ its $k$ nearest training neighbours in Euclidean distance. The score for class $c$ is
+For \knn{} and logistic regression we standardize each input within the training fold. Let $z$ denote a standardized cell and $\mathcal N_k(z)$ its $k$ nearest training neighbours in Euclidean distance. The score for class $c$ is
 \begin{equation}
  s_c(z)=\frac{\sum_{j\in\mathcal N_k(z)}w_j\,\mathbf 1\{y_j=c\}}
  {\sum_{j\in\mathcal N_k(z)}w_j},\qquad w_j=\|z-z_j\|_2^{-1}.
@@ -68,15 +68,16 @@ The predicted class maximizes $s_c$. There are no duplicate six-input vectors in
  H(z)=-\sum_c s_c(z)\log_2 s_c(z),\qquad 0\log_2 0=0.
 \end{equation}
 \fig{1}{figures/k.png}{Development scores under standard scaling. Dotted lines indicate 14 and 41 neighbours. Entropy is zero at one neighbour because every vote is unanimous. This does not imply good test performance.}
-\lead{Three logistic classifiers} The linear model uses $z$ directly. The additive model expands each coordinate into cubic splines with five quantile knots. The radial basis function (RBF) model uses 96 Nystr\"om components to approximate
+\lead{Logistic regression} The linear model uses $z$ directly. The additive model expands each coordinate into cubic splines with five quantile knots. The radial basis function (RBF) model uses 96 Nystr\"om components to approximate
 \begin{equation}
  K(z,z')=\exp\{-0.3\|z-z'\|_2^2\}.
 \end{equation}
 All three use balanced class weights and $C=1$. The feature maps are fitted within each training fold. We fixed $\gamma=0.3$ after earlier exploration and treat the RBF comparison as retrospective.
+\lead{Random forest} We average class probabilities from 100 bootstrap trees fitted to the six original inputs. Each split considers two randomly chosen features. We require five cells per leaf and balance class weights within the training fold. We fixed these settings before fitting the forest on the 24 partitions.
 \nextpage
 
 \section{Experimental evaluation}
-\lead{Replication} We reconstructed the original split and ten alternatives from the source export. All 216,348 held-out decisions of the two fixed \knn{} classifiers matched the saved predictions. Fixed RBF reproduced all 98,340 decisions available on the ten alternatives. These checks cover implementation consistency.
+\lead{Replication} We reconstructed the original split and ten alternatives from the source export. All 216,348 held-out decisions of the two \knn{} settings matched the saved predictions. Fixed RBF reproduced all 98,340 decisions available on the ten alternatives. These checks cover implementation consistency.
 
 \lead{New partitions} The existing stratified splitter repeatedly returned the original grouping when the seed changed. We generated twelve shuffled five-fold partitions of prefixes and twelve more with balanced class counts. For each balanced seed we formed 64 candidate allocations, discarded candidates missing a class in a fold and minimized
 \begin{equation}
@@ -85,7 +86,7 @@ All three use balanced class weights and $C=1$. The feature maps are fitted with
 \end{equation}
 Here $n_{vc}$ counts cells of class $c$ in fold $v$. No classifier scores enter this choice. We checked that all 24 allocations differ from each other and the 11 archived partitions, allowing for permutations of fold names.
 
-\lead{Model selection} For each outer training set, a separate procedure chooses among the five fixed candidates by pooled balanced accuracy in three grouped inner folds. The metric averages class recalls,
+\lead{Model selection} A separate analysis chooses between two \knn{} settings and three logistic specifications by pooled balanced accuracy in three grouped inner folds. The metric averages class recalls,
 \begin{equation}
  \boxed{\BA=\frac{1}{3}\sum_{c=1}^3
  \frac{\sum_i \mathbf 1\{y_i=c,\ \hat y_i=c\}}{\sum_i\mathbf 1\{y_i=c\}}.}
@@ -103,11 +104,34 @@ Here $n_{vc}$ counts cells of class $c$ in fold $v$. No classifier scores enter 
 \item Repeat for all $V$. Pool the predictions within the partition before computing recall. Average over partitions.
 \end{enumerate}
 \noindent\rule{\linewidth}{.8pt}
-The selection rule and the best fixed candidate answer different questions. Their performance is reported separately.
+The original selection rule excludes the forest, which we added later for a direct comparison of three methods.
 \nextpage
 
 \section{Experimental results}
-\lead{Classifier comparison} Fixed RBF reached the highest mean BA, 61.04\%. It led the five fixed candidates in 18 of 24 partitions and exceeded \knn{} with $k=41$ in 23. The repeats share the same 9,834 cells. A count of wins cannot be interpreted as a sample of 24 independent trials.
+\lead{Three distinct methods} We compare a neighbourhood vote, logistic regression on RBF features and an ensemble of decision trees. All three use the same six measurements and the same 120 outer train--test splits. Each cell has one held-out prediction per partition. We pool the five folds before computing each partition's balanced accuracy.
+
+\tabcap{Mean balanced accuracy and class recall over 24 partitions (\%).}
+\begin{center}\small
+\begin{tabular}{lrrrr}\toprule
+Classifier & BA & Normal & Steatosis & Fibrosis\\\midrule
+\knn{}, $k=41$ &59.23&\textbf{75.58}&62.06&40.06\\
+RBF logistic regression &\textbf{61.04}&75.38&\textbf{63.49}&\textbf{44.25}\\
+Random forest &58.77&75.12&59.01&42.18\\\bottomrule
+\end{tabular}\end{center}
+Normal recall varied by less than half a point across methods. Compared with \knn{}, the forest recovered 2.12 percentage points more fibrosis cells but lost 3.05 points on steatosis. RBF had the highest recall for both pathologies. Even so, it missed more than half of the fibrosis cells.
+
+\fig{1}{figures/three_models.png}{Paired differences in balanced accuracy. Each dot at left represents one partition. At right, dots mark means and bars show pointwise 95\% intervals from resampling whole filename groups. The dashed line marks equal scores.}
+\tabcap{First method minus second in percentage points. The last column adjusts the three two-sided prefix sign-swap tests together using Holm's method.}
+\begin{center}\small
+\begin{tabular}{lrrrr}\toprule
+Pair & Difference & 95\% interval & $p$ & Holm $p$\\\midrule
+RBF vs.\ \knn{} &$+1.81$&$[-1.19,4.48]$&0.263&0.525\\
+Forest vs.\ \knn{} &$-0.46$&$[-1.43,0.53]$&0.430&0.525\\
+RBF vs.\ forest &$+2.27$&$[-0.56,4.95]$&0.165&0.495\\\bottomrule
+\end{tabular}\end{center}
+All three intervals include zero. The data support a descriptive ranking, with no statistically significant advantage at the 5\% level. This does not establish equivalence. Adding the two forest contrasts to the original 19 tests gives adjusted $p=1$ for each of the three pairs. The day, week and field-removal analyses below cover the original methods only.
+\nextpage
+\lead{Additional configurations} RBF led the five original candidates in 18 of 24 partitions and exceeded \knn{} with $k=41$ in 23. The repeats share the same 9,834 cells. A count of wins cannot be interpreted as a sample of 24 independent trials.
 
 \fig{.99}{figures/matrix.png}{Row-normalized confusion matrices (\%). Rows are source labels and columns are predicted labels in the order normal, steatosis and fibrosis. Each cell contributes one prediction per partition.}
 \tabcap{Mean performance over the 24 new partitions (\%). The last column gives each prefix equal weight within its class.}
@@ -192,7 +216,7 @@ Removing those fields from scoring alone raises RBF BA by 4.14 points. Only 266 
 \lead{Retraining and rescoring} With the six fields absent from training, RBF reached 66.33\% on the restricted population but 61.09\% on the original one. Its recall on the 537 flagged cells fell from 19.47\% to 1.28\%. For \knn{} the corresponding decrease was from 21.24\% to 1.58\%. The higher restricted score therefore conceals a loss of coverage of the original tissue distribution. We retain all fields.
 \nextpage
 
-\lead{Paired uncertainty} We averaged repeated correctness differences by cell and resampled whole prefixes. Table~\ref{tab:tests} reports pointwise percentile intervals and two-sided sign-swap tests. The Holm adjustment covers all 19 contrasts in this replication, including the later field checks. Earlier studies and descriptive subgroup checks are outside that family.
+\lead{Paired uncertainty} We averaged repeated correctness differences by cell and resampled whole prefixes. Table~\ref{tab:tests} reports pointwise percentile intervals and two-sided sign-swap tests. Its Holm adjustment covers the original 19 contrasts, including the field checks. The two additional forest comparisons appear at the start of Section 5.
 
 \tabcap{Differences in percentage points. A positive value favours the first procedure. The week rows use $R_{\mathrm{path}}$. All other rows use BA. Day-0 control substitutions use the day-0 test population only.}\label{tab:tests}
 \begin{center}
@@ -202,7 +226,7 @@ Removing those fields from scoring alone raises RBF BA by 4.14 points. Only 266 
 \section{Conclusion}
 The strongest reproducible changes arose when the source of the normal controls changed. For the two classifiers, omitting a day reduced BA by 21--24 points relative to matched controls. This sensitivity warrants a review of the acquisition log before interpreting between-day differences.
 
-We retain \knn{} with 41 neighbours as the project reference. Fixed RBF is the strongest candidate for a subsequent comparison. Its 1.81-point mean advantage has a paired interval spanning zero. An evaluation on independently identified animals with normal controls balanced across collection days would address the main unresolved limitation.
+We retain \knn{} with 41 neighbours as the project reference. RBF led \knn{} by 1.81 points and the random forest by 2.27 points. Both paired intervals span zero. An evaluation on independently identified animals with normal controls balanced across collection days would address the main unresolved limitation.
 \nextpage
 
 \appendix
