@@ -1,0 +1,304 @@
+\documentclass[10pt,a4paper]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern,amsmath,amssymb,booktabs,graphicx,adjustbox,caption,float,microtype}
+\usepackage[hidelinks]{hyperref}
+\usepackage[section]{placeins}
+\captionsetup{font=small,labelfont=normalfont,labelsep=period}
+\setlength{\parindent}{1.2em}
+\setlength{\parskip}{0pt}
+\newcommand{\BA}{\mathrm{BA}}
+\newcommand{\tabdata}[3]{\begin{table}[H]\centering\caption{#2}\label{tab:#1}\small\begin{adjustbox}{max width=\textwidth,max totalheight=.60\textheight}\input{tables/#3.tex}\end{adjustbox}\end{table}}
+\newcommand{\figdata}[3]{\begin{figure}[H]\centering\includegraphics[width=\linewidth,height=.53\textheight,keepaspectratio]{figures/#3.png}\caption{#2}\label{fig:#1}\end{figure}}
+\title{Rat Liver Tissue Classification from Single-Cell FLIM}
+\author{}
+\date{}
+\begin{document}
+\maketitle
+\section{Prediction target and measurements}
+Can fluorescence lifetime imaging microscopy (FLIM) measurements from one segmented cell predict the tissue group of its source image? We consider normal rat liver, steatosis and fibrosis. A cell inherits the image label; its individual pathological state is not independently assessed. We ask how the validation unit changes apparent accuracy, which classifiers generalize best to held-out proxy groups, which features are informative and whether the same measurement representation transfers across experimental time points.
+We consider a three-class supervised classification problem. For each recorded cell, the input and label are
+\begin{equation}
+ x_i=(a_{1i},a_{2i},a_{3i},t_{2i},t_{3i},t_{mi})^\top\in\mathbb R^6,\qquad
+ y_i\in\{\mathrm{normal},\mathrm{steatosis},\mathrm{fibrosis}\}.
+\end{equation}
+The amplitudes are recorded in percent and the lifetime variables in picoseconds. The notebook centralizes data paths, the feature list, class labels, quality thresholds, validation settings, and model hyperparameter grids in a single configuration dictionary. It writes the configuration to \path{results/analysis_configuration.json}. The primary classification analysis uses the recorded amplitudes and 26 filename-derived groups; alternatives are evaluated separately.
+
+The supplied related work and dissertation provide research context \cite{shchechkin,dissertation}. The data source is the Zenodo record \href{https://zenodo.org/records/19678567}{19678567}, file \texttt{liver\_FLIM\_data.csv}. The notebook downloads the file if absent and checks its MD5 digest against \nolinkurl{888942b184b435425c3dc95ba054fb14}. The resulting table has 9,834 rows and 16 original columns. The report uses the completed saved notebook outputs without retraining models.
+
+\subsection{Data composition and measurements}
+All 16 variables have zero missing values and no complete rows are duplicated. The first lifetime component $t_1$ is constant at 400 ps, so it is excluded from the predictive vector. The segmentation method is also constant. The remaining metadata include the filename, experimental week, day, fit statistic \texttt{chi}, and bright area. Metadata are used for diagnostics and grouping, not as predictors.
+\begin{table}[H]\centering\caption{Original variables and distinct recorded values. Missing count is zero for every variable.}\label{tab:variables}\small
+\begin{tabular}{lrlr}\toprule
+Variable & Distinct & Variable & Distinct\\\midrule
+\texttt{group\_cell}&7647 & $t_m$ &9833\\
+\texttt{cell\_n}&153 & \texttt{chi}&9834\\
+$a_1$&9834 & \texttt{name}&104\\
+$a_2$&9834 & \texttt{bright\_area}&102\\
+$a_3$&9834 & \texttt{week}&8\\
+$t_1$&1 & \texttt{day}&3\\
+$t_2$&9833 & \texttt{data\_type}&3\\
+$t_3$&9834 & \texttt{method}&1\\\bottomrule
+\end{tabular}\end{table}
+
+Table~\ref{tab:composition} summarizes class frequencies at both the cell and image-field levels. The largest class is steatosis (36.35\% of cells); the smallest is normal (30.02\%). These proportions are moderately balanced, but unequal group sizes and correlations between cells remain relevant for evaluation.
+\tabdata{composition}{Cell and image-field counts for the three tissue classes.}{composition}
+
+The six predictor distributions are compared using common histogram bins for the three classes (50 bins per feature). The histograms in Figure~\ref{fig:distributions} show overlapping class distributions and reveal negative values of $a_1$; the overlap motivates multivariate classification rather than a single threshold. Histograms are descriptive and are not estimates of held-out classification performance.
+\figdata{distributions}{Distributions of the six recorded FLIM predictors, stratified by tissue class.}{distributions}
+
+\subsection{Measurement quality and amplitude representation}
+We examine the seven recorded amplitude and lifetime measurements. No amplitude exceeds 100\%, and none of these seven variables is zero. Only $a_1$ has negative values. There are 130 such observations (1.32\% of all cells), all in the fibrosis class and concentrated in two image fields at week 8. The relevant filename prefixes are 10 and 12; their counts and recorded mean fit statistics are given in Table~\ref{tab:negative}.
+\tabdata{quality}{Measurement ranges and descriptive statistics. SD denotes sample standard deviation; amplitudes are in percent and lifetimes in ps.}{quality}
+\tabdata{negative}{Fields containing negative first amplitudes. Both fields belong to fibrosis.}{negative_fields}
+The concentration within two fields suggests that the signs may be associated with the acquisition or export process; the notebook does not establish a causal explanation. We do not remove these observations from the main analysis.
+
+If the coefficients are normalized relative contributions, the expected sum is 100. We compare the signed and absolute sums,
+\begin{equation}
+ S_i=\sum_{j=1}^3a_{ji},\qquad A_i=\sum_{j=1}^3|a_{ji}|,\qquad e_i=|S_i-100|.
+\end{equation}
+For nonnegative first amplitudes, the median of either sum is 100. For negative first amplitudes, the median signed sum is 12.3413, while the median absolute sum is 100. The absolute sums nevertheless include deviations from 100, so neither a sign change nor renormalization is assumed to be universally valid.
+\tabdata{sums}{Signed and absolute amplitude sums, separated by the sign of $a_1$. Quartiles and extremes are in percentage points.}{sums}
+\tabdata{thresholds}{Number of cells with $e_i$ strictly above each tolerance.}{thresholds}
+At the configured tolerance of 0.01 percentage points, 1,697 of 9,704 nonnegative observations (17.4876\%) and all 130 negative observations violate the signed-sum criterion. These diagnostics are based on the recorded values, not on a claim that the export must satisfy a particular normalization convention.
+
+To examine consistency with the recorded mean lifetime $t_m$, define the following empirical reconstructions for one cell, omitting the cell index:
+\begin{align}
+ \widehat t_m^{(1)}&=\frac{\sum_j a_jt_j}{\sum_j a_j}, &
+ \widehat t_m^{(2)}&=\frac{\sum_j a_jt_j}{100},\\
+ \widehat t_m^{(3)}&=\frac{\sum_j |a_j|t_j}{\sum_j |a_j|}, &
+ \widehat t_m^{(4)}&=\frac{\sum_j |a_j|t_j}{100},\\
+ a_1^*&=100-a_2-a_3, &
+ \widehat t_m^{(5)}&=\frac{a_1^*t_1+a_2t_2+a_3t_3}{100}.
+\end{align}
+For each representation, we calculate absolute error $|t_m-\widehat t_m|$ and summarize it separately for the negative and nonnegative subsets.
+\tabdata{reconstruction}{Empirical reconstruction errors (ps). The method names follow the notebook outputs.}{reconstruction}
+For negative $a_1$, using absolute coefficients with denominator 100 reduces mean absolute error from 286.90 to 4.02 ps relative to the signed expression with the same denominator. The signed-sum denominator produces particularly large errors. For nonnegative observations the corresponding signed and absolute expressions coincide; their nonzero residuals preclude a claim of exact reconstruction. The absolute discrepancy $|a_1^*-|a_1||$ is summarized in Table~\ref{tab:amperr}.
+\tabdata{amperr}{Absolute discrepancy between reconstructed first amplitude and its recorded magnitude (percentage points).}{amplitude_error}
+
+A separate copy of the dataset replaces only $a_1$ by $|a_1|$; all other measurements are unchanged. The main classification experiment uses the original table. The improved empirical reconstruction for the negative subset supports evaluating the alternative representation, not interpreting it as a verified correction of the measurement process.
+
+\section{Sampling units and validation}
+We examine class composition by experimental week and day. Normal tissue is represented exclusively at week 0. Week 6 is the only week with both pathological classes; other nonzero weeks contain only one of them. The cell counts and field counts are reported together in Tables~\ref{tab:week} and~\ref{tab:day}.
+\tabdata{week}{Experimental weeks: each entry is cell count / field count. N, S and F denote normal, steatosis and fibrosis.}{week}
+\tabdata{day}{Experimental days: each entry is cell count / field count.}{day}
+\figdata{stages}{Cell composition over the recorded experimental weeks and days.}{stages}
+The strong association between experimental week and class means that class discrimination may be partly related to the experimental design. Day 0 includes all three classes but has a larger normal component than days 3 and 7. The analysis does not separate biological changes from protocol or acquisition effects. Time metadata are not supplied to the classifiers.
+
+The filename is used to identify image fields. We extract the initial numerical token with the case-insensitive pattern \verb|^rat(\d+)_| and call the resulting grouping \emph{filename prefix}. An unmatched filename receives the label \texttt{unknown}. This yields 26 groups (25 numeric prefixes and one unidentified group), containing 54--938 cells per group. Normal, steatosis and fibrosis occur in 15, 11 and 13 groups, respectively. Prefix 3 contains all three classes. These are filename-based proxy groups rather than authenticated animal identities.
+\figdata{groups}{Tissue composition by filename prefix.}{groups}
+The complete group counts are recorded in Appendix~\ref{app:groups}. Within-field similarity and possible common origin across fields motivate the grouped validation schemes below.
+
+The unmatched normal filename and a normal filename with prefix 16 have a closely matching \texttt{sample2} naming pattern; both are recorded at week 0 and day 0. We construct an alternative grouping by assigning the unmatched field to prefix 16. The original grouping contains 26 groups; the alternative contains 25. The original prefix 16 has 280 cells from four fields and the unmatched group 120 cells from one field. The merged group has 400 cells from five fields. Filename similarity alone cannot prove that the two fields originate from the same animal.
+\begin{table}[H]\centering\caption{Factorial sensitivity design. All four combinations are evaluated at prefix level.}\small
+\begin{tabular}{lll}\toprule
+Representation & Original prefixes (26) & Alternative prefixes (25)\\\midrule
+Recorded amplitudes & Evaluated & Evaluated\\
+Absolute $a_1$ & Evaluated & Evaluated\\\bottomrule\end{tabular}\end{table}
+
+\subsection{Outer and inner partitions}
+We use three nested cross-validation designs. Cell-level stratified splits permit cells from the same field in both training and test sets. Field-level stratified group splits hold out image filenames; a filename prefix may still occur on both sides. Prefix-level stratified group splits hold out the filename-based proxy groups and their constituent fields. All models use the same five outer partitions and three inner partitions per outer training set for each design. The split generator starts at random seed 42, increments the seed if necessary, and accepts only partitions with all classes represented in both subsets (up to 1,000 attempts). Grouping constraints are enforced at both levels.
+\tabdata{outer}{Outer split sizes, overlapping fields and prefixes, and test-class counts.}{outer_splits}
+Every cell is tested exactly once per design. At the cell level all 104 fields and 26 prefixes overlap in every outer fold. At the field level no field overlaps but 12--14 prefixes overlap; at the prefix level neither identifier overlaps. The inner partitions are verified to be disjoint from the outer test rows, to respect the corresponding group constraint, and to cover each outer training row once as validation data. The 45 inner partition counts are provided in Appendix~\ref{app:inner}.
+\section{Classification methods}
+\subsection{$k$-nearest neighbors}
+For standardized predictors $z$, let $\mathcal N_k(z)$ be the set of its $k$ nearest training observations under Euclidean distance. Classification is performed by
+\begin{equation}
+ \widehat y(z)=\arg\max_c\sum_{j\in\mathcal N_k(z)}w_j\mathbf 1\{y_j=c\},
+\end{equation}
+with uniform weights or inverse-distance weights. If any distances are exactly zero, only zero-distance neighbors vote in the weighted rule. The search uses $k=1,\ldots,200$ with both weighting schemes, a total of 400 configurations per outer training set. Neighbors are computed once up to $k=200$, and cumulative class scores reuse that computation across candidate values. The saved analysis notes that extending the original upper limit of 100 to 200 did not change the selected candidates.
+\subsection{Linear logistic regression}
+We use multinomial logistic regression with standardized predictors. For a representation $z$, class probabilities have the form
+\begin{equation}
+ p_\theta(c\mid z)=\frac{\exp(b_c+\beta_c^\top z)}{\sum_d\exp(b_d+\beta_d^\top z)}.
+\end{equation}
+The estimator minimizes a weighted multinomial negative log-likelihood with an $\ell_2$ coefficient penalty. Parameter $C$ is inverse regularization strength. The grid consists of $C=10^{-4},10^{-3.5},\ldots,10^4$ and either no class weighting or inverse-frequency balanced class weighting. The balanced weight for class $c$ is $n/(3n_c)$ within the training subset. There are 34 candidates per outer training set. We use L-BFGS with at most 3,000 iterations.
+\subsection{Additive spline logistic regression}
+We transform each standardized input coordinate independently using a B-spline basis. For class $c$ the logit is
+\begin{equation}
+ \eta_c(x)=b_c+\sum_{j=1}^{6}\sum_{r=1}^{q}\beta_{cjr}B_{jr}(z_j).
+\end{equation}
+This permits nonlinear effects of individual predictors while retaining additivity in the logits; no cross-feature interaction terms are explicitly included. The basis uses quantile knots, no redundant bias column and constant extrapolation. For degree $d$ and $k$ knots, the retained basis dimension per predictor is $q=k+d-2$. Logistic regression uses L-BFGS and the same maximum iteration count as the linear model.
+
+The initial grid uses degrees 1, 2, 3; knots 3, 5, 7, 9; nine decade-spaced values of $C$ from $10^{-4}$ to $10^4$; and both class-weighting options (216 candidates). Adding two knots and $C=10^5$ yields 300 candidates, 4,500 candidate/fold scores and 13,500 inner model fits across all three designs. The cleaned notebook recovers the initial grid maxima from the full grid, rather than refitting the initial candidates.
+\subsection{RBF logistic regression}
+The radial basis function model replaces standardized inputs $z$ with a Nystr\"om approximation to the Gaussian kernel
+\begin{equation}
+ K(z,z')=\exp(-\gamma\|z-z'\|_2^2),\qquad
+ \phi(z)=K(z,L)K(L,L)^{-1/2},
+\end{equation}
+where $L$ denotes the sampled training landmarks and the inverse square root is computed numerically with stabilization. A multinomial logistic classifier is fitted on $\phi(z)$. Unlike additive splines, this representation can capture interactions between input coordinates.
+The initial grid uses six values of $\gamma$ (0.01 to 3), three landmark counts (32, 64, 128), five values of $C$ ($10^{-2}$ to $10^2$) and both class-weighting strategies. The expanded grid adds $\gamma=0.003$, 256 landmarks and $C=10^{-3},10^3$, giving 392 candidates. Transformations are fitted once per $(\gamma,m)$ pair within each inner training split and reused for all regularization and weighting options. Initial and additional searches are cached separately. Selected inner fits report zero convergence warnings.
+\subsection{Random forest}
+A random forest combines decision trees fitted to bootstrap samples of the training observations. Random subsets of predictors are considered at split nodes. The prediction is the class with the greatest mean estimated probability across trees. The grid consists of maximum depths $\{6,12,\mathrm{None}\}$, minimum leaf sizes $\{1,5,20,50\}$, feature subsampling $\{\sqrt p,p\}$ and two class-weighting strategies, yielding 48 candidates. The main ensemble size is 200, with seed 42. The validation experiment varies tree count among 50, 100, 200, 400 and 800 while holding the selected structural parameters fixed.
+\section{Experimental evaluation}
+\subsection{Nested hyperparameter selection}
+
+For a validation design $s$ and outer fold $f$, let $T_{sf}$ be its training set and $U_{sf}$ its test set. For each hyperparameter candidate $\lambda$, predictions $\widehat y_i^{(\lambda)}$ are collected on the inner validation folds of $T_{sf}$. The selected configuration is
+\begin{equation}
+ \widehat\lambda_{sf}\in\arg\max_{\lambda\in\Lambda}\BA\left(y_{T_{sf}},\widehat y_{T_{sf}}^{(\lambda)}\right).
+\end{equation}
+We refit the selected estimator on all of $T_{sf}$ and predict $U_{sf}$. Feature standardization and learned transformations are fitted only on the training subset of the corresponding fit. We concatenate all five outer prediction vectors to obtain pooled out-of-fold (OOF) results. In particular, we do not average fold scores to obtain the primary outer metric. Searches are performed separately for each model and design. Candidate ordering provides deterministic tie resolution. Grid extensions are informed by inner validation profiles, not by using individual outer test labels during candidate fitting; repeated exploratory evaluation on the same dataset nevertheless limits confirmatory interpretation.
+
+For class $c$ let $n_c=\sum_i\mathbf 1\{y_i=c\}$, $\mathrm{TP}_c=\sum_i\mathbf 1\{y_i=c,\widehat y_i=c\}$ and $\mathrm{FP}_c,\mathrm{FN}_c$ be the corresponding error counts. We use recall, accuracy, balanced accuracy and macro F1:
+\begin{align}
+ R_c &= \mathrm{TP}_c/n_c, & \mathrm{Acc}&=\frac{1}{n}\sum_i\mathbf 1\{y_i=\widehat y_i\},\\
+ \BA&=\frac{1}{3}\sum_c R_c, & F_{1,\mathrm{macro}}&=\frac{1}{3}\sum_c\frac{2\mathrm{TP}_c}{2\mathrm{TP}_c+\mathrm{FP}_c+\mathrm{FN}_c}.
+\end{align}
+Balanced accuracy is the primary selection criterion; it assigns equal weight to all three classes even when the fold sizes or class proportions differ. Zero-denominator metrics are set to zero in the notebook. The majority-class dummy classifier predicts steatosis under all outer designs, achieving BA 0.3333, accuracy 0.3635 and macro F1 0.1777.
+
+\subsection{Evaluation protocol}
+The same outer and inner splits are reused across classifiers for each design. The selection rule uses only inner predictions from the outer training subset. The primary comparison pools OOF predictions from all five outer test sets. The amplitude and grouping sensitivity experiments independently retune the corresponding models. The fixed-parameter ablation instead retains the baseline fold-specific configuration; three reduced representations are then retuned separately. Uncertainty analysis resamples existing OOF predictions without refitting. The temporal comparison uses two separate fixed configurations, described below. No repeated partition experiment is claimed in this final analysis.
+\section{Experimental results}
+\subsection{Hyperparameter selection and convergence}
+The $k$NN search favors small, distance-weighted neighborhoods (12--18) for random cell folds, with more variable settings in grouped validation. Linear logistic regression exhibits a broad inner-score plateau. In the expanded spline grid, eight of fifteen inner maxima improve; cell folds select seven or nine knots, while six grouped folds select two knots. Selected spline inner and outer refits produce no convergence warnings. RBF cell folds select 256 components and $C=1000$; grouped folds choose more varied configurations. The complete selection tables and profile plots are provided in Appendix~\ref{app:tuning}. The ensemble-size experiment shows essentially unchanged inner scores between 200 and 800 trees, supporting the fixed size of 200.
+\figdata{rfsize}{Inner balanced accuracy at different forest sizes. Thin curves correspond to individual outer training sets.}{rf_size}
+\subsection{Comparison of the five classifiers}
+\tabdata{comparisonfinal}{Pooled outer OOF metrics for all classifiers. All values are percentages; R denotes recall.}{comparison_final}
+\figdata{comparisonfinal}{Comparison of balanced accuracy, accuracy and macro F1 across validation designs.}{comparison}
+Random Forest has the highest cell-level BA (78.79\%), Additive Spline the highest field-level BA (62.24\%), and $k$NN the highest prefix-level BA (58.86\%). These are descriptive point estimates, not evidence that the corresponding models are universally superior. All learned models exceed the majority-class baseline of 33.33\% BA.
+\figdata{recall}{Class-specific recall for each validation design.}{recall}
+The normal class is comparatively distinguishable, while fibrosis recall is consistently the lowest or among the lowest. In particular, the linear logistic model achieves 76.49\% normal recall and 74.04\% steatosis recall but only 18.60\% fibrosis recall at prefix level. RBF has the highest fibrosis recall (44.24\%) at prefix level despite a slightly lower BA than $k$NN. Aggregate metrics can conceal these distinct error profiles.
+\figdata{gap}{Decomposition of the decrease in balanced accuracy across the three validation designs.}{validation_gap}
+The cell-to-prefix BA difference is largest for RF (20.58 pp), RBF (20.02 pp), and $k$NN (19.61 pp). The linear classifier has a smaller gap (9.88 pp), partly because its cell-level score is already lower. A smaller gap is not by itself evidence of better absolute generalization. The cell-to-field step accounts for most of the gap for the three highly flexible models. The designs assess different generalization targets; the differences cannot be attributed entirely to leakage or to a single biological mechanism.
+
+\paragraph{Fold variability and shared errors.} The standard deviation of fold BA is 0.54--1.36 pp for cell splits and 5.31--8.87 pp for prefix splits. These are descriptive fold dispersions, not standard errors of independent replicates. For RBF, prefix-fold fibrosis recall varies from 13.01\% to 83.39\%. In the full-feature prefix analysis, fibrosis-to-steatosis errors account for 46.02--68.73\% of true fibrosis cells across classifiers. Pairwise agreement is 68.19--85.47\%. The error-set Jaccard overlap, $|E_i\cap E_j|/|E_i\cup E_j|$, ranges from 55.43\% (kNN versus linear logistic) to 76.24\% (kNN versus RF). Thus the models share many difficult cases; an ensemble cannot be assumed to resolve them merely because the model families differ.
+
+
+\subsection{Amplitude sensitivity}
+The alternative representation changes only $a_1\mapsto |a_1|$ for 130 observations (1.32\% of the dataset), all belonging to fibrosis in two fields and two filename prefixes. We repeat nested tuning for each model with exactly the same outer and inner splits as the main experiment. For a metric $M$, define $\Delta M=M_{\mathrm{absolute}}-M_{\mathrm{original}}$. This is an empirical sensitivity analysis, not a verified correction of the fluorescence fit.
+For all five models the prefix-level BA decreases, by 0.94--2.27 pp. The observation-level analysis shows that the largest changes occur within the 130 modified fibrosis cells: for example, $k$NN recall for these cells falls from 98.46\% to 19.23\%, and RBF recall from 99.23\% to 17.69\%. Changes among the unmodified fibrosis observations and normal/steatosis observations are substantially smaller in most comparisons. As all models are refitted and retuned, changes can also occur on unmodified rows. The sign carries predictive information in this dataset, but whether it reflects biology, acquisition, fitting or export remains unresolved.
+\figdata{amplitudelocal}{Accuracy changes in modified fibrosis, unmodified fibrosis and normal/steatosis subsets.}{amplitude_local}
+
+\subsection{Grouping sensitivity}
+The alternative grouping merges the unmatched field into prefix 16, yielding 25 instead of 26 groups. This changes the outer validation assignments, not just the label of one group. The cell-weighted adjusted Rand index between the original and alternative partitions is 0.6805. Both partitions satisfy the audited group/field disjointness and class coverage constraints. The five classifiers are independently retuned under the alternative partitions for both amplitude representations.
+\tabdata{factorba}{Prefix-level balanced accuracy (\%) for the four amplitude/grouping combinations.}{factor_ba}
+\tabdata{factorfr}{Prefix-level fibrosis recall (\%) for the four combinations.}{factor_fr}
+\figdata{factorial}{Factorial comparison of amplitude representation and proxy grouping.}{factorial}
+For example, the combined change in BA relative to the original representation and 26 groups is $-1.06$ pp for $k$NN, $-2.75$ pp for logistic regression, $-1.28$ pp for spline, $-0.61$ pp for RBF and $-2.11$ pp for RF. The broad conclusion of limited group-aware classification performance survives both assumptions. The interaction between representation and grouping is descriptive; the new partition also changes training and test compositions. Similar performance does not authenticate the proposed animal identity, so the 26-group definition remains primary.
+
+\subsection{Feature ablation and reduced representations}
+We distinguish two analyses. First, the original outer-fold hyperparameters are retained while refitting on each reduced feature subset. This measures sensitivity to feature removal at fixed hyperparameters, not the best attainable reduced-model performance. We consider the amplitude block, lifetime block, each leave-one-feature-out subset, single features and the pair $(t_2,t_3)$. Second, three predefined reduced representations are independently retuned inside the prefix-level nested validation procedure. The original six-feature configuration is retained as a reference.
+\figdata{ablation}{Decrease in balanced accuracy and fibrosis recall after removing a single predictor, using fixed hyperparameters. Negative values indicate improvement.}{ablation}
+Removing $t_3$ causes a 3.06--4.56 pp drop in cell-level BA for four nonlinear models; removing $t_2$ generally reduces prefix-level BA. Removing $a_2$ slightly improves prefix-level BA for all five models under fixed hyperparameters, but these differences are exploratory. In single-feature analyses $t_2$ and $t_3$ consistently provide stronger discrimination than individual amplitudes or $t_m$. This does not establish causal feature importance because the predictors are correlated and the result depends on the fitted algorithm.
+\tabdata{featurefinal}{Independently retuned prefix-level balanced accuracy (\%) for reduced representations and the main six-feature reference.}{feature_final}
+\figdata{retuned}{Prefix-level BA and class-specific recalls after independent retuning.}{retuned}
+The independently retuned amplitude-only models achieve 41.49--44.36\% BA, whereas lifetime-only models achieve 53.22--59.13\%. The two-feature models reach 55.43--58.81\%. Across five models, reducing from six features to $(t_2,t_3)$ decreases mean BA by only 0.81 pp but decreases mean fibrosis recall by approximately 10.40 pp. The lifetime-only $k$NN reaches 59.13\% BA and 44.81\% fibrosis recall; its BA is close to the full-feature result. No statistical equivalence or superiority of the reduced representations is established. Since the choices are informed by exploratory results on this dataset, they should be confirmed independently.
+
+\subsection{Feature geometry and decision boundaries}
+\subsubsection{Lifetime space and projections}
+Pairwise scatter plots reveal strong dependencies among amplitude coefficients and overlapping class distributions. The two-dimensional lifetime space is especially informative for inspecting the main classification difficulty. Normal observations have a relatively compact dominant region, while steatosis and fibrosis overlap extensively.
+\figdata{lifetime}{Cell-level distributions in the $(t_2,t_3)$ plane, jointly and by class.}{lifetimes}
+PCA is fitted to the standardized six-dimensional dataset for descriptive purposes. The first two components explain 77.27\% of the variance and the first four 96.70\%. Explained variance is not equivalent to discriminative information. UMAP provides a nonlinear descriptive projection, with class labels applied after fitting; neither projection is used as input to the main classifiers.
+\figdata{umap}{UMAP projection, displayed jointly and by true class.}{umap}
+\figdata{centroids}{Cell clouds, field means and prefix-class means in lifetime space.}{centroids}
+The 104 field centroids and 39 prefix-class centroids show heterogeneity within each tissue label. For example, normal prefixes 23 and 25 have larger mean lifetimes than many other normal groups. The unidentified normal field is also shifted relative to prefix 16. These observations motivate group-aware evaluation but do not identify the biological origin of the variation or authenticate a filename merge.
+\subsubsection{Decision regions and pooled errors}
+For an illustrative outer prefix fold, the five models retuned on $(t_2,t_3)$ are reconstructed using their selected fold-specific configurations. Predictions exactly match the saved test predictions for all models. Regions $D_c=\{x:\widehat y(x)=c\}$ are plotted over the central training feature range, with true test labels overlaid. Five test cells outside this plot range remain included in metric calculations.
+\figdata{boundaries}{Decision regions for the first held-out prefix fold. Background colors are predicted classes and point colors are true classes.}{boundaries}
+The linear classifier forms a narrow fibrosis region and has zero fibrosis recall in this illustrative fold. The additive spline yields curved additive boundaries, RBF smooth nonlinear regions, and the forest and $k$NN complex local regions. Predictions in regions with few observed cells should not be overinterpreted. The fold is illustrative, not a pooled estimate.
+\figdata{fiberrors}{Predicted class distribution for true fibrosis cells, using pooled two-feature prefix-level OOF predictions.}{fibrosis_errors}
+Across all five outer folds, the two-feature fibrosis recall ranges from 3.99\% (linear logistic) to 37.13\% ($k$NN). Between 51.92\% and 76.02\% of fibrosis cells are labeled steatosis, depending on the model. The same overlap appears in the descriptive projections. No causal mechanism or distinct biological subtype is established by the geometry.
+
+\subsection{Paired uncertainty and validation gaps}
+\subsubsection{Cluster bootstrap methodology}
+Cell-level resampling would ignore the nested experimental structure. Instead, we resample the 26 filename-derived groups with replacement, using 10,000 replicates and a fixed seed. Let $C_{gm}$ be the three-by-three confusion matrix for group $g$ and model $m$. For replicate $b$ draw multiplicities
+\begin{equation}
+ (W_1^{(b)},\ldots,W_G^{(b)})\sim\mathrm{Multinomial}(G;1/G,\ldots,1/G),\quad
+ C_m^{*(b)}=\sum_{g=1}^G W_g^{(b)}C_{gm}.
+\end{equation}
+We compute metrics from $C_m^{*(b)}$ and discard replicates lacking any true class. The same multiplicities are used for every model and validation scheme; thus paired differences retain correlations between predictions for the same observations. These are cell-weighted metrics, not averages of animal-level scores. The estimated percentile interval is $[Q_{0.025}(M^*),Q_{0.975}(M^*)]$. The original confusion matrices reproduce the stored metrics.
+The analysis is conditional on the fixed OOF predictions, assumes the proxy groups serve as approximate resampling units, and does not include variability from new training fits or new partitions. Shared training data across folds and unverified group identities further limit formal inference. All intervals are exploratory and unadjusted for multiplicity.
+\subsubsection{Uncertainty in prefix-level performance}
+\tabdata{ci}{Prefix-level point estimates, bootstrap standard errors and individual 95\% percentile intervals (percent or pp).}{ci_final}
+\figdata{bootstrap}{Individual cluster-bootstrap confidence intervals for balanced accuracy and fibrosis recall.}{bootstrap}
+BA interval widths are 13.44--15.45 pp; fibrosis recall intervals are much wider (25.46--40.46 pp). Every BA interval lies above the 33.33\% dummy reference. Precision is limited by the number and heterogeneity of proxy groups rather than simply by the 9,834 cells.
+\subsubsection{Paired model comparisons}
+For models $i,j$, define $\Delta^{*(b)}=M_i^{*(b)}-M_j^{*(b)}$ and take the percentile interval of the paired differences directly. Overlap of separate marginal intervals is not a valid test of a difference.
+\figdata{paired}{Paired cluster-bootstrap comparisons. Gray intervals contain zero.}{paired}
+The full numerical intervals are listed in Appendix~\ref{app:uncertainty}. All ten BA difference intervals contain zero; therefore no classifier can be identified as clearly superior by BA under this analysis. This does not establish equivalence. Six of ten fibrosis recall intervals exclude zero: all four nonlinear classifiers exceed linear logistic regression, and RBF exceeds spline and RF according to the individual intervals. RBF minus $k$NN remains inconclusive. The comparisons are not adjusted for multiple testing and should not be treated as confirmatory hypothesis tests.
+\subsubsection{Validation gaps}
+For schemes $s_1,s_2$, we apply the same resampled groups to both predictions and estimate $\Delta=M_{s_1}-M_{s_2}$. Positive values denote lower scores under the second scheme.
+\figdata{gapci}{Paired cluster-bootstrap intervals for validation gaps.}{gap_ci}
+Cell-to-field BA decreases exclude zero for all five models. Field-to-prefix BA decreases exclude zero only for linear logistic regression and RF. Cell-to-prefix intervals exclude zero for all five models for both BA and fibrosis recall. The mean decreases across the models are 16.73 pp and 28.13 pp respectively. These results support the central observation that performance under random cell validation is considerably more favorable than under holdout of entire experimental proxy groups. They are conditional estimates for these partitions, not a causal quantification of data leakage.
+
+\subsection{Temporal generalization}
+\subsubsection{Feasibility and design}
+A standalone three-class leave-one-week-out evaluation is not eligible because no held-out week contains all three classes and excluding week zero removes normal observations from training. In the day audit, all three simple temporal holdouts contain all classes, but only the 3d and 7d holdouts retain all classes when every test prefix is also excluded. We therefore use the existing five outer prefix folds and compare two training conditions for identical fold/time test subsets: prefix holdout alone versus prefix holdout plus exclusion of the evaluated time point. All three classes must be represented in the restricted training set. Weekly scores pool only the two pathological true classes, while the classifiers still predict three labels.
+Two fixed model configurations are used: $k$NN with $k=41$ and uniform weights, and RBF logistic with $\gamma=0.3$, 200 landmarks, $C=1$, and seed 42. Both use standardized features and identical configurations across conditions. These are separate exploratory configurations, not the independently tuned primary models. All 37 fold/time subsets are eligible and coverage is 100\% (9,834 cells for days and 6,882 pathological cells for weeks).
+\subsubsection{Results}
+\tabdata{temporal}{Temporal transfer scores and class recall (\%). Day score is three-class BA; week score is mean pathology recall.}{temporal_final}
+\figdata{temporal}{Temporal transfer results with and without additional time exclusion. The 33.33\% line is a uniform random three-class prediction reference.}{temporal}
+For $k$NN, additional day exclusion decreases BA from 59.37\% to 35.96\% (23.41 pp); for RBF, from 60.57\% to 36.66\% (23.91 pp). Week exclusion decreases mean pathology recall from 51.35\% to 39.36\% for $k$NN and 53.42\% to 44.28\% for RBF (11.99 and 9.13 pp respectively).
+\figdata{time}{Class- and time-specific recall changes, in percentage points. Positive values indicate a decrease after excluding the tested time point.}{time_recall}
+The principal contributor to the day-level decline is normal recall. In the held-out day-0 subset it falls from 85.23\% to 2.14\% for $k$NN and from 85.27\% to 1.39\% for RBF. Week-specific changes are heterogeneous. For example, steatosis recall on week 3 decreases from 31.73\% to 8.63\% for $k$NN and from 21.93\% to 1.90\% for RBF. Time exclusion changes the training sample size and composition as well as temporal coverage; no equal-size control or causal temporal analysis is performed. The experiment is not a prospective time-forward prediction study.
+
+\section{Conclusion}
+Single-cell FLIM measurements contain predictive information about the three tissue conditions, but the apparent performance depends strongly on the evaluation unit. The primary finding is a decrease in balanced accuracy from 66.25--78.79\% at cell level to 56.38--58.86\% at prefix level. The paired group bootstrap supports this decline for all five models, conditional on the observed predictions. Fibrosis is the principal classification difficulty; the nonlinear models provide higher fibrosis recall than linear logistic regression in exploratory comparisons, even though no clear overall BA winner is established.
+Lifetime features, especially $t_2,t_3$, are more predictive than amplitudes alone in this dataset. Lower-dimensional representations can retain much of the aggregate performance but lose fibrosis recall. Feature-space visualizations show substantial overlap between steatosis and fibrosis and within-class experimental heterogeneity. Results are broadly stable to the two investigated amplitude and grouping assumptions, while temporal exclusion further reduces performance for the two fixed configurations.
+The main limitations are the absence of verified animal identifiers and independent external validation, possible within-group dependence, uncertain physical interpretation of negative amplitudes, adaptive hyperparameter grid development, and the conditional nature of the bootstrap. Repeated partition stability is not established; no correction for multiple comparisons or matched-size temporal training control is performed. PCA and UMAP are descriptive. The recorded labels and prediction unit are cell-level observations from tissue samples, so these results do not establish validated animal-level or clinical diagnostic accuracy.
+Future work should verify biological sample identifiers and FLIM fitting conventions, obtain additional independent samples, repeat group-aware nested validation, and assess methods specifically targeting the distinction between steatosis and fibrosis. The central methodological implication is that evaluation design and class-specific performance deserve at least as much attention as classifier complexity.
+
+\section*{Reproducibility and Data Sources}
+The final notebook \texttt{ida\_proj\_final.ipynb} contains the full implementation, stored experimental outputs, validation audits and configuration. It downloads the dataset only when absent and verifies the checksum; search results and ablation evaluations use local cache files. Running from a fresh environment requires NumPy, pandas, scikit-learn, matplotlib, joblib, threadpoolctl, umap-learn and Jupyter. The final notebook records software versions and the complete configuration when run. The duplicated kNN search and evaluation code was consolidated, and a cache was added for the main kNN search. A synthetic-data check confirmed identical selected parameters and predictions before and after refactoring. This report was compiled from the saved outputs; the computationally expensive experiments were not independently rerun during report preparation.
+\begin{thebibliography}{9}
+\bibitem{data} FLIM rat liver dataset, \texttt{liver\_FLIM\_data.csv}. Zenodo record 19678567. \url{https://zenodo.org/records/19678567}.
+\bibitem{shchechkin} Shchechkin, I. et al. Neural Network-Based System for Rapid Diagnostic Decision Support Using FLIM Data: Segmentation and Classification in Liver, Skin, and Pancreatic Tissues. \emph{International Journal of Molecular Sciences}, 27, 8162 (2026). \url{https://doi.org/10.3390/ijms27188162}.
+\bibitem{dissertation} Related dissertation on automated single-cell analysis of steatosis and fibrosis using fluorescence lifetime microscopy. Tomsk State University dissertation portal. \url{https://dissertations.tsu.ru/PublicApplications/Details/89657c3c-aef5-4745-af4f-e33278521e02}.
+\end{thebibliography}
+
+\appendix
+\section{Hyperparameter selection and diagnostics}\label{app:tuning}
+\subsection{$k$NN}
+
+\figdata{knnprofile}{Inner validation curves for the two voting strategies. Thin curves correspond to individual outer training sets, thick curves to their averages.}{knn_profiles}
+Cell-level curves favor smaller neighborhoods: all selected configurations use distance weights with $k$ between 12 and 18. Field and prefix selections vary more substantially, indicating sensitivity to which groups are held out.
+\subsubsection{Outer evaluation}
+\tabdata{knn}{Selected $k$NN hyperparameters and inner/outer balanced accuracies (fractions).}{knn_folds}
+\subsubsection{Effect of validation design}
+\figdata{knnperformance}{Pooled outer performance and class recalls across validation designs.}{knn_performance}
+\figdata{knnconfusion}{Row-normalized pooled outer confusion matrices for $k$NN.}{knn_confusion}
+The pooled BA decreases from 78.47\% to 60.49\% to 58.86\% from cell to field to prefix validation. The cell-to-prefix difference is 19.61 percentage points. Fibrosis recall falls from 70.40\% to 39.85\%. This indicates that random cell splits yield a much more favorable estimate than proxy-group holdout in this dataset; it does not by itself identify a single mechanism for the difference.
+
+\subsection{Linear logistic regression}
+
+\figdata{logisticprofile}{Inner balanced accuracy against the regularization parameter for both class-weighting strategies.}{logistic_profiles}
+Strong regularization reduces the mean inner scores. The profiles exhibit a broad plateau as regularization is weakened; no consistent improvement from class weighting is visible across designs.
+\subsubsection{Outer evaluation}
+\tabdata{logistic}{Selected logistic regression configurations and inner/outer balanced accuracies.}{logistic_selection}
+Pooled balanced accuracy is 66.25\%, 61.83\%, and 56.38\% for cell, field, and prefix validation. The linear model improves on $k$NN at field level, but not at cell or prefix level. Prefix-level fibrosis recall is only 18.60\%, substantially below its normal and steatosis recalls. Fold-level metrics are retained in Appendix~\ref{app:metrics}.
+
+\subsection{Additive spline}
+\figdata{splineprofile}{Profiled inner balanced accuracy versus degree, number of knots and inverse regularization strength. For each horizontal value, the other hyperparameters are maximized separately for each outer training set.}{spline_profiles}
+\tabdata{splineextension}{Initial and expanded grid maxima. Change is in percentage points.}{spline_extension}
+The expanded grid improves eight of fifteen inner maxima. Seven or nine knots are selected for all cell folds; two knots are selected for four field folds and two prefix folds. Higher spline complexity is favored mainly by random cell partitioning. The two grouped designs exhibit lower scores for larger knot counts on average. Large $C$ values yield broad mean plateaus; $C=10^5$ is selected twice, so the grid is retained without claiming a continuous optimum.
+\subsubsection{Convergence check}
+Each selected configuration is refitted on its three inner training subsets with one numerical thread. All 45 refits finish without convergence warnings and with iteration counts below the configured maximum. The 15 final outer fits also produce zero convergence warnings. This checks selected fits only; it is not a proof of convergence for every grid candidate.
+\tabdata{convergence}{Convergence diagnostics for selected inner configurations.}{convergence}
+\subsubsection{Selected configurations and outer evaluation}
+\tabdata{spline}{Selected spline configurations and their inner/outer balanced accuracies.}{spline_selection}
+Pooled balanced accuracies are 71.66\%, 62.24\%, and 58.09\%. Prefix-level fibrosis recall rises from 18.60\% for linear logistic regression to 33.81\% for the additive spline model. The latter remains below $k$NN's 39.85\%. Detailed outer fold metrics are in Appendix~\ref{app:metrics}.
+
+\subsection{RBF logistic}
+\figdata{rbfprofile}{Profiled inner balanced accuracy for the expanded RBF grid.}{rbf_profiles}
+\tabdata{rbfselection}{Final RBF configurations selected separately within each outer training set. BA is an inner score, in fractions.}{rbf_final}
+All five cell folds choose 256 components and $C=1000$, while grouped folds exhibit more varied choices. The outer pooled BA is 78.43\%, 58.75\% and 58.41\% across the three designs. The prefix-level fibrosis recall is 44.24\%, the highest point estimate among the main five models, but its uncertainty is considerable.
+
+\subsection{Random forest}
+\tabdata{rfselection}{Selected forest configurations and corresponding inner BA (fractions).}{rf_final}
+The pooled outer BA is 78.79\%, 62.13\% and 58.22\%, respectively. Outer-fold fibrosis recall under prefix validation ranges from 8.31\% to 66.78\%, indicating that generalization varies substantially with the test groups.
+
+\section{Numerical uncertainty estimates}\label{app:uncertainty}
+\tabdata{pairedba}{Paired balanced accuracy differences at prefix level (pp).}{paired_0}
+\tabdata{pairedfr}{Paired fibrosis recall differences at prefix level (pp).}{paired_1}
+\tabdata{gapba}{Paired balanced accuracy decreases across validation schemes (pp).}{gap_0}
+\tabdata{gapfr}{Paired fibrosis recall decreases across validation schemes (pp).}{gap_1}
+\section{Detailed Sampling Structure}\label{app:groups}
+\tabdata{groups}{Counts of cells, fields, tissue classes, weeks and days per filename prefix.}{groups}
+\section{Inner Partition Audit}\label{app:inner}
+\tabdata{inner1}{Inner split sizes and class counts (first part).}{inner_splits1}
+\tabdata{inner2}{Inner split sizes and class counts (second part).}{inner_splits2}
+\section{Detailed Outer Fold Metrics}\label{app:metrics}
+\tabdata{logisticfolds}{Outer fold metrics for linear logistic regression (fractions).}{logistic_outer_metrics}
+\tabdata{splinefolds}{Outer fold metrics for additive spline logistic regression (fractions).}{spline_outer_metrics}
+\end{document}

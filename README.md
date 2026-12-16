@@ -1,57 +1,53 @@
-# Rat liver tissue classification from single-cell FLIM
+# Rat liver tissue classification with FLIM
 
-[Read the report](report/main.pdf) · [Open the executed notebook](notebooks/FLIM_study.ipynb) · [Inspect the three paired comparisons](results/replication/model_pairs.csv)
+[Final report (PDF)](report/report.pdf) · [LaTeX source](report/main.tex) · [Study notebook](notebooks/ida_proj.ipynb) · [Model comparison](results/metrics/model_comparison.csv)
 
-The study predicts the tissue label of a cell's source image from six fluorescence measurements. It covers 9,834 cells, 104 fields and 26 filename groups. The three classes are normal tissue, steatosis and fibrosis.
+Can fluorescence measurements from a single cell predict whether its source image shows normal liver, steatosis or fibrosis? This study uses 9,834 cells from 104 rat liver microscopy fields. Each cell inherits the tissue label of its field.
 
-## Three classifiers
+## Why the validation design matters
 
-Each method used the same 24 grouped partitions with five folds each. The table gives mean balanced accuracy (BA) and recall by tissue.
+The same kNN procedure scored **78.47%** balanced accuracy when individual cells were split at random, **60.49%** when entire fields were held out and **58.86%** when fields sharing a filename prefix stayed together. Cells from the same field can share acquisition conditions. Splitting them across training and testing makes the prediction task easier.
 
-| Classifier | BA | Normal | Steatosis | Fibrosis |
+The notebook compares five classifiers and a majority-class baseline using nested cross-validation. Hyperparameters are selected inside each outer training set. Balanced accuracy is the mean of the three class recalls.
+
+## Results on held-out filename groups
+
+The table uses the [out-of-fold predictions](results/metrics/oof_predictions.csv) from the five outer folds of the prefix split. Each of the 26 filename groups belongs to one test fold. The export does not establish whether these groups correspond to distinct animals.
+
+| Method | Balanced accuracy | Normal recall | Steatosis recall | Fibrosis recall |
 |---|---:|---:|---:|---:|
-| [Distance-weighted kNN, k = 41](analysis/fit.py) | 59.23% | 75.58% | 62.06% | 40.06% |
-| [Logistic regression on RBF features](analysis/fit.py) | 61.04% | 75.38% | 63.49% | 44.25% |
-| [Random forest](analysis/forest.py) | 58.77% | 75.12% | 59.01% | 42.18% |
+| k-nearest neighbours | **58.86%** | 74.97% | 61.76% | 39.85% |
+| Logistic regression with RBF features | 58.41% | 72.70% | 58.29% | **44.24%** |
+| Random forest | 58.22% | 72.46% | 64.06% | 38.13% |
+| Additive spline logistic regression | 58.09% | 75.17% | 65.29% | 33.81% |
+| Linear logistic regression | 56.38% | 76.49% | 74.04% | 18.60% |
+| Majority-class baseline | 33.33% | 0.00% | 100.00% | 0.00% |
 
-RBF logistic regression had the highest mean BA. None of the three paired differences was significant at 5% after Holm adjustment. We retain kNN with 41 neighbours as the project reference. The 14-neighbour setting is a sensitivity check. The original model selection and transfer experiments preceded the addition of the forest. Filename groups have no verified one-to-one mapping to animals.
+kNN had the highest observed balanced accuracy. Its lead over RBF logistic regression was 0.45 percentage points, with a paired 95% bootstrap interval from −3.03 to +3.57 points. All ten pairwise intervals for balanced accuracy included zero. The [paired comparisons](results/metrics/paired_model_comparison.csv) resample entire prefix groups 10,000 times with predictions held fixed. The intervals are exploratory and unadjusted for multiple comparisons.
 
-## Run the notebook
+Fibrosis was the hardest class for every trained model. Even the best fibrosis recall was below 45%. The study evaluates labels assigned to source images and cannot establish a diagnosis for an individual cell.
 
-The [study notebook](notebooks/FLIM_study.ipynb) follows all 17 figures in the PDF. It reads the included held-out predictions, checks group separation, recalculates metrics and verifies all three paired sign-swap tests. The default run works offline once dependencies are installed. Extract the entire project or clone it before running the notebook.
+## Reproduce the analysis
 
-Use Python 3.13 and run these commands from the repository root.
+Use Python 3.13 and run the commands below from the repository root in a fresh environment. The requirements file lists the packages imported directly by the notebook. Install JupyterLab separately if you need a notebook editor.
 
-    python -m pip install -r requirements.txt
-    python -m pip install jupyterlab
-    python -m jupyter lab notebooks/FLIM_study.ipynb
+```bash
+python -m pip install -r requirements.txt
+python -m pip install jupyterlab
+python -m jupyter lab notebooks/ida_proj.ipynb
+```
 
-## Reproduce the study
+Select the same Python environment as the kernel, restart it and run all cells in order. The first run downloads the [Zenodo export](https://doi.org/10.5281/zenodo.19678567) if the CSV is missing and checks its MD5 digest. For offline use, place the original file at `data/raw/liver_FLIM_data.csv` before starting. The raw CSV and local search caches are excluded from Git.
 
-| Command | What it does |
+Running the notebook refits models, caches search results and writes the configuration and metric tables under `results/`. A fresh run can take time. The PDF and committed tables can be read without training the models.
+
+## Guide to the notebook
+
+| Sections | Analysis |
 |---|---|
-| `python analysis/run.py` | Recalculate the replication statistics, omission analysis, result plots and LaTeX table from the included predictions. |
-| `python analysis/run.py --data` | Also verify the source export and regenerate input plots and audit tables. |
-| `python analysis/run.py --refit` | Refit the new experiments, then perform the data and statistical checks. This overwrites generated results. |
-| `tectonic report/main.tex` | Compile the PDF from the included LaTeX source, table and figures. The first build may download TeX packages. |
+| 1–12 | Data quality, amplitudes, lifetime reconstruction, acquisition groups and sampling structure |
+| 13–21 | Validation schemes, model tuning, [fold scores](results/metrics/outer_fold_metrics.csv) and [error patterns](results/metrics/error_structure.csv) |
+| 22–25 | [Amplitude sensitivity](results/metrics/amplitude_comparison.csv), alternative grouping, [feature ablation](results/metrics/ablation_results.csv), PCA and UMAP |
+| 26–28 | [Confidence intervals](results/metrics/bootstrap_confidence_intervals.csv), [temporal transfer](results/metrics/temporal_transfer_results.csv) and limitations |
 
-Both data modes download the CSV from Zenodo only if absent, verify its MD5 and use `data/raw/liver_FLIM_data.csv`. The raw export is ignored by Git. The notebook's optional refit switch runs the third command. Leave Python assertions enabled for the integrity checks.
-
-## Project map
-
-| Path | Contents |
-|---|---|
-| [analysis](analysis/) | Classifiers, grouped validation, transfer experiments, statistical tests and plotting scripts. |
-| [report](report/) | Article, editable source and all 17 figures. |
-| [results/replication](results/replication/) | Predictions, split assignments, model choices, metrics and statistical comparisons for the main study. |
-| [results/reference](results/reference/) | Frozen results of earlier experiments used for cross-checks and Appendices B–D. |
-
-The full refit covers the new experiments. Earlier comparison figures and tables are archived inputs. Numerical results in the written narrative describe the distributed run. Row numbers begin at zero. In [model_pairs.csv](results/replication/model_pairs.csv), `holm3` covers the three pairs and `holm21` adds the two forest contrasts to the 19 tests in [combined.csv](results/replication/combined.csv). The RBF versus kNN contrast occurs in both sets and counts once. Differences and bounds are proportions.
-
-## Earlier investigations
-
-The [original classifier](notebooks/IDA_FLIM.ipynb), [model stability study](followup/IDA_followup.ipynb) and [neighbourhood search](knn/K_selection.ipynb) remain available for the earlier protocol. Their settings and partition sets differ from the main replication. The report distinguishes these experiments.
-
-## Data
-
-Derived from the [Shchechkin et al. (2026) Zenodo export](https://doi.org/10.5281/zenodo.19678567) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The repository includes new predictions, grouped summaries and graphics. The published tissue labels are unchanged. [Original study](https://doi.org/10.3390/ijms27188162).
+The analysis uses the automatic FLIM export by Shchechkin et al. (2026), distributed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The repository contains derived predictions, tables and figures. The source tissue labels are preserved.
